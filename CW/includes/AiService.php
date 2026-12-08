@@ -207,6 +207,11 @@ PROMPT; // Return complete instruction + RAG context prompt
     {
         $apiKey = trim((string)($cfg['gemini_api_key'] ?? '')); // Read Gemini API key from config
         $model = trim((string)($cfg['gemini_model'] ?? 'gemini-3.5-flash-lite')) ?: 'gemini-3.5-flash-lite'; // Read model name with fallback
+        $apiBase = rtrim(trim((string)($cfg['gemini_api_base'] ?? '')), '/');
+        if ($apiBase === '' || !preg_match('#^https?://#i', $apiBase)) {
+            $apiBase = 'https://comp1842-gemini-proxy.vercel.app';
+        }
+        $proxySecret = trim((string)($cfg['gemini_proxy_secret'] ?? ''));
 
         if ($apiKey === '') { // Abort early if API key is missing
             return [
@@ -247,23 +252,54 @@ PROMPT; // Return complete instruction + RAG context prompt
             'gemini-2.5-flash',
         ]));
 
+        $headers = [
+            'Content-Type: application/json',
+            'x-goog-api-key: ' . $apiKey,
+        ];
+        if ($proxySecret !== '') {
+            $headers[] = 'X-Proxy-Secret: ' . $proxySecret;
+        }
+
         $res = ['ok' => false, 'data' => [], 'error' => 'Gemini API request failed.'];
-        foreach ($fallbackModels as $candidateModel) {
-            $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($candidateModel) . ':generateContent?key=' . urlencode($apiKey);
-            $res = self::postJson($url, $payload, ['Content-Type: application/json']);
-            if ($res['ok']) {
-                break;
-            }
-            $errLower = strtolower((string)($res['error'] ?? ''));
-            $isTransient = strpos($errLower, 'high demand') !== false
-                || strpos($errLower, 'overloaded') !== false
-                || strpos($errLower, 'unavailable') !== false
-                || strpos($errLower, 'no longer available') !== false
-                || strpos($errLower, 'not found') !== false
-                || strpos($errLower, '503') !== false
-                || strpos($errLower, '429') !== false;
-            if (!$isTransient) {
-                break;
+        foreach ($fallbackModels as $index => $candidateModel) {
+            $url = $apiBase . '/v1beta/models/' . rawurlencode($candidateModel) . ':generateContent';
+            $maxAttempts = ($index === 0) ? 3 : 1; // Retry primary model with backoff (0s, 1s, 2s)
+
+            for ($attempt = 0; $attempt < $maxAttempts; $attempt++) {
+                if ($attempt === 1) {
+                    usleep(1000000);
+                } elseif ($attempt === 2) {
+                    usleep(2000000);
+                }
+
+                $res = self::postJson($url, $payload, $headers);
+                if ($res['ok']) {
+                    break 2;
+                }
+
+                $errLower = strtolower((string)($res['error'] ?? ''));
+                $isTransient = strpos($errLower, 'high demand') !== false
+                    || strpos($errLower, 'overloaded') !== false
+                    || strpos($errLower, 'unavailable') !== false
+                    || strpos($errLower, 'network error') !== false
+                    || strpos($errLower, 'http 500') !== false
+                    || strpos($errLower, 'http 502') !== false
+                    || strpos($errLower, 'http 503') !== false
+                    || strpos($errLower, 'http 504') !== false
+                    || strpos($errLower, 'http 429') !== false
+                    || strpos($errLower, 'rate limit') !== false
+                    || strpos($errLower, 'quota') !== false;
+
+                $isMissingModel = strpos($errLower, 'no longer available') !== false
+                    || strpos($errLower, 'not found') !== false
+                    || strpos($errLower, 'http 404') !== false;
+
+                if ($isMissingModel) {
+                    break; // Move to next fallback model immediately
+                }
+                if (!$isTransient) {
+                    break 2; // Non-transient error (e.g. invalid key or geo block)
+                }
             }
         }
 

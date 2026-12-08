@@ -18,8 +18,12 @@ return [
     'provider'        => 'gemini',
     // Gemini API key (prefers GEMINI_API_KEY environment variable if set)
     'gemini_api_key'  => getenv('GEMINI_API_KEY') ?: '',
+    // Optional Gemini API base URL override (defaults to US Vercel proxy to avoid regional blocks)
+    'gemini_api_base' => getenv('GEMINI_API_BASE') ?: 'https://comp1842-gemini-proxy.vercel.app',
+    // Optional shared secret sent via X-Proxy-Secret when routing through a private proxy
+    'gemini_proxy_secret' => getenv('GEMINI_PROXY_SECRET') ?: '',
     // Default Gemini model identifier
-    'gemini_model'    => 'gemini-3.5-flash-lite',
+    'gemini_model'    => getenv('GEMINI_MODEL') ?: 'gemini-3.5-flash-lite',
     // OpenAI-compatible API key (prefers OPENAI_API_KEY environment variable if set)
     'openai_api_key'  => getenv('OPENAI_API_KEY') ?: '',
     // Base URL for OpenAI-compatible chat completion endpoints
